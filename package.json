@@ -1,6 +1,6 @@
 {
   "name": "@angular/service-worker",
-  "version": "22.3.2+sha-1f8f5e8",
+  "version": "22.3.3+sha-82eacbd",
   "description": "Angular - service worker tooling!",
   "author": "angular",
   "license": "MIT",
@@ -33,7 +33,7 @@
     "tslib": "^2.3.0"
   },
   "peerDependencies": {
-    "@angular/core": "22.3.2+sha-1f8f5e8",
+    "@angular/core": "22.3.3+sha-82eacbd",
     "rxjs": "^6.5.3 || ^7.4.0"
   },
   "repository": {
