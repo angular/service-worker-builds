@@ -346,6 +346,13 @@ ${error.stack}`;
   }
 
   // packages/service-worker/worker/src/assets.js
+  function parseCacheControl(cacheControl) {
+    return cacheControl.split(",").map((v) => v.trim()).map((v) => v.split("=")).map(([name, ...value]) => [name.toLowerCase(), ...value]);
+  }
+  function hasNoStoreDirective(res) {
+    const cacheControl = res.headers.get("Cache-Control");
+    return cacheControl !== null && parseCacheControl(cacheControl).some(([name]) => name === "no-store");
+  }
   var AssetGroup = class {
     constructor(scope2, adapter2, idle, config, hashes, db, cacheNamePrefix) {
       __publicField(this, "scope");
@@ -432,7 +439,7 @@ ${error.stack}`;
         if (cachedResponse !== void 0) {
           if (this.hashes.has(url)) {
             return cachedResponse;
-          } else {
+          } else if (!hasNoStoreDirective(cachedResponse)) {
             if (await this.needToRevalidate(req, cachedResponse)) {
               this.idle.schedule(`revalidate(${cache.name}): ${req.url}`, async () => {
                 await this.fetchAndCacheOnce(req);
@@ -454,9 +461,7 @@ ${error.stack}`;
      */
     async needToRevalidate(req, res) {
       if (res.headers.has("Cache-Control")) {
-        const cacheControl = res.headers.get("Cache-Control");
-        const cacheDirectives = cacheControl.split(",").map((v) => v.trim()).map((v) => v.split("="));
-        cacheDirectives.forEach((v) => v[0] = v[0].toLowerCase());
+        const cacheDirectives = parseCacheControl(res.headers.get("Cache-Control"));
         const maxAgeDirective = cacheDirectives.find((v) => v[0] === "max-age");
         const cacheAge = maxAgeDirective ? maxAgeDirective[1] : void 0;
         if (!cacheAge) {
@@ -520,11 +525,15 @@ ${error.stack}`;
      * Fetch the given resource from the network, and cache it if able.
      */
     async fetchAndCacheOnce(req, used = true) {
-      if (this.inFlightRequests.has(req.url)) {
-        return this.inFlightRequests.get(req.url);
+      const url = this.adapter.normalizeUrl(req.url);
+      const inFlightKey = this.inFlightRequestKey(req, url);
+      if (inFlightKey !== null && this.inFlightRequests.has(inFlightKey)) {
+        return this.inFlightRequests.get(inFlightKey);
       }
       const fetchOp = this.fetchFromNetwork(req);
-      this.inFlightRequests.set(req.url, fetchOp);
+      if (inFlightKey !== null) {
+        this.inFlightRequests.set(inFlightKey, fetchOp);
+      }
       try {
         const res = await fetchOp;
         if (!res.ok) {
@@ -532,6 +541,11 @@ ${error.stack}`;
         }
         try {
           const cache = await this.cache;
+          if (!this.hashes.has(url) && hasNoStoreDirective(res)) {
+            await cache.delete(req, this.config.cacheQueryOptions);
+            await (await this.metadata).delete(req.url);
+            return res;
+          }
           await cache.put(req, res.clone());
           if (!this.hashes.has(this.adapter.normalizeUrl(req.url))) {
             const meta = { ts: this.adapter.time, used };
@@ -543,8 +557,28 @@ ${error.stack}`;
           throw new SwCriticalError(`Failed to update the caches for request to '${req.url}' (fetchAndCacheOnce): ${errorToString(err)}`);
         }
       } finally {
-        this.inFlightRequests.delete(req.url);
+        if (inFlightKey !== null) {
+          this.inFlightRequests.delete(inFlightKey);
+        }
       }
+    }
+    /**
+     * Get the key under which a request can share an in-flight request for the same resource, or
+     * `null` if it must not share one.
+     *
+     * The content of a hashed resource is checked against its hash, so any request for it can share.
+     * The response for an unhashed resource can depend on the request, so a request with an
+     * `Authorization` header never shares one, and other requests only share one with requests that
+     * have the same credentials and cache mode.
+     */
+    inFlightRequestKey(req, url) {
+      if (this.hashes.has(url)) {
+        return req.url;
+      }
+      if (req.headers.has("Authorization")) {
+        return null;
+      }
+      return `${req.credentials}:${req.cache}:${req.url}`;
     }
     async fetchFromNetwork(req, redirectLimit = 3) {
       const res = await this.cacheBustedFetchFromNetwork(req);
@@ -694,6 +728,9 @@ ${error.stack}`;
           }
           const res = await updateFrom.lookupResourceWithoutHash(url);
           if (res === null || res.metadata === void 0) {
+            return;
+          }
+          if (hasNoStoreDirective(res.response)) {
             return;
           }
           await cache.put(req, res.response);
@@ -1312,7 +1349,7 @@ ${error.stack}`;
   };
 
   // packages/service-worker/worker/src/debug.js
-  var SW_VERSION = "22.4.0-next.2+sha-3b25f04";
+  var SW_VERSION = "22.4.0-next.2+sha-e978db6";
   var DEBUG_LOG_BUFFER_SIZE = 100;
   var DebugHandler = class {
     constructor(driver, adapter2) {
