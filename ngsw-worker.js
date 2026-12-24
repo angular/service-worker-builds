@@ -1349,7 +1349,7 @@ ${error.stack}`;
   };
 
   // packages/service-worker/worker/src/debug.js
-  var SW_VERSION = "22.4.0-next.2+sha-00b33b9";
+  var SW_VERSION = "22.4.0-next.2+sha-70ea353";
   var DEBUG_LOG_BUFFER_SIZE = 100;
   var DebugHandler = class {
     constructor(driver, adapter2) {
